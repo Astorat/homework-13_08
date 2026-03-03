@@ -26,8 +26,9 @@ func NewAuthMiddleware(jwtManager *auth.JWTManager) *AuthMiddleware {
 	}
 }
 
-func (m *AuthMiddleware) RequireAuth(next http.HandlerFunc) http.HandlerFunc {
-	return func(w http.ResponseWriter, r *http.Request) {
+// RequireAuth is a chi-compatible middleware: func(http.Handler) http.Handler.
+func (m *AuthMiddleware) RequireAuth(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		tokenStr := extractToken(r)
 		if tokenStr == "" {
 			writeJSONError(w, "Authorization header required", http.StatusUnauthorized)
@@ -44,24 +45,8 @@ func (m *AuthMiddleware) RequireAuth(next http.HandlerFunc) http.HandlerFunc {
 		ctx = context.WithValue(ctx, UserEmailKey, claims.Email)
 		ctx = context.WithValue(ctx, UserNameKey, claims.Username)
 
-		next(w, r.WithContext(ctx))
-	}
-}
-
-func (m *AuthMiddleware) OptionalAuth(next http.HandlerFunc) http.HandlerFunc {
-	return func(w http.ResponseWriter, r *http.Request) {
-		tokenStr := extractToken(r)
-		if tokenStr != "" {
-			claims, err := m.jwtManager.ValidateToken(tokenStr)
-			if err == nil {
-				ctx := context.WithValue(r.Context(), UserIDKey, claims.UserID)
-				ctx = context.WithValue(ctx, UserEmailKey, claims.Email)
-				ctx = context.WithValue(ctx, UserNameKey, claims.Username)
-				r = r.WithContext(ctx)
-			}
-		}
-		next(w, r)
-	}
+		next.ServeHTTP(w, r.WithContext(ctx))
+	})
 }
 
 func extractToken(r *http.Request) string {
@@ -95,11 +80,4 @@ func writeJSONError(w http.ResponseWriter, message string, statusCode int) {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(statusCode)
 	json.NewEncoder(w).Encode(map[string]string{"error": message})
-}
-
-func Chain(handler http.HandlerFunc, middlewares ...func(http.HandlerFunc) http.HandlerFunc) http.HandlerFunc {
-	for i := len(middlewares) - 1; i >= 0; i-- {
-		handler = middlewares[i](handler)
-	}
-	return handler
 }

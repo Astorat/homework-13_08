@@ -5,12 +5,7 @@ import (
 	"blog-api/internal/repository"
 	"context"
 	"errors"
-)
-
-var (
-	ErrPostNotFound = errors.New("post not found")
-	ErrUnauthorized = errors.New("unauthorized")
-	ErrForbidden    = errors.New("forbidden")
+	"log"
 )
 
 type PostService struct {
@@ -25,9 +20,9 @@ func NewPostService(postRepo repository.PostRepository, userRepo repository.User
 	}
 }
 
-func (s *PostService) Create(ctx context.Context, userID int, req *model.PostCreateRequest) (*model.Post, error) {
+func (s *PostService) Create(ctx context.Context, userID int, req *model.PostCreateRequest) (*model.PostResponse, error) {
 	if err := req.Validate(); err != nil {
-		return nil, err
+		return nil, NewValidationError(err.Error())
 	}
 
 	post := &model.Post{
@@ -40,10 +35,10 @@ func (s *PostService) Create(ctx context.Context, userID int, req *model.PostCre
 		return nil, err
 	}
 
-	return post, nil
+	return s.enrichPost(ctx, post), nil
 }
 
-func (s *PostService) GetByID(ctx context.Context, id int) (*model.Post, error) {
+func (s *PostService) GetByID(ctx context.Context, id int) (*model.PostResponse, error) {
 	post, err := s.postRepo.GetByID(ctx, id)
 	if err != nil {
 		if errors.Is(err, repository.ErrPostNotFound) {
@@ -51,10 +46,10 @@ func (s *PostService) GetByID(ctx context.Context, id int) (*model.Post, error) 
 		}
 		return nil, err
 	}
-	return post, nil
+	return s.enrichPost(ctx, post), nil
 }
 
-func (s *PostService) GetAll(ctx context.Context, limit, offset int) ([]*model.Post, int, error) {
+func (s *PostService) GetAll(ctx context.Context, limit, offset int) ([]*model.PostResponse, int, error) {
 	if limit <= 0 {
 		limit = 10
 	}
@@ -75,12 +70,12 @@ func (s *PostService) GetAll(ctx context.Context, limit, offset int) ([]*model.P
 		return nil, 0, err
 	}
 
-	return posts, total, nil
+	return s.enrichPosts(ctx, posts), total, nil
 }
 
-func (s *PostService) Update(ctx context.Context, id int, userID int, req *model.PostUpdateRequest) (*model.Post, error) {
+func (s *PostService) Update(ctx context.Context, id int, userID int, req *model.PostUpdateRequest) (*model.PostResponse, error) {
 	if err := req.Validate(); err != nil {
-		return nil, err
+		return nil, NewValidationError(err.Error())
 	}
 
 	post, err := s.postRepo.GetByID(ctx, id)
@@ -102,7 +97,7 @@ func (s *PostService) Update(ctx context.Context, id int, userID int, req *model
 		return nil, err
 	}
 
-	return post, nil
+	return s.enrichPost(ctx, post), nil
 }
 
 func (s *PostService) Delete(ctx context.Context, id int, userID int) error {
@@ -121,26 +116,21 @@ func (s *PostService) Delete(ctx context.Context, id int, userID int) error {
 	return s.postRepo.Delete(ctx, id)
 }
 
-func (s *PostService) GetByAuthor(ctx context.Context, authorID int, limit, offset int) ([]*model.Post, int, error) {
-	if limit <= 0 {
-		limit = 10
-	}
-	if limit > 100 {
-		limit = 100
-	}
-	if offset < 0 {
-		offset = 0
-	}
-
-	posts, err := s.postRepo.GetByAuthorID(ctx, authorID, limit, offset)
+func (s *PostService) enrichPost(ctx context.Context, post *model.Post) *model.PostResponse {
+	author, err := s.userRepo.GetByID(ctx, post.AuthorID)
+	var authorResp model.UserResponse
 	if err != nil {
-		return nil, 0, err
+		log.Printf("failed to load author %d for post %d: %v", post.AuthorID, post.ID, err)
+	} else {
+		authorResp = author.ToResponse()
 	}
+	return post.ToResponse(authorResp)
+}
 
-	total, err := s.postRepo.GetTotalCount(ctx)
-	if err != nil {
-		return nil, 0, err
+func (s *PostService) enrichPosts(ctx context.Context, posts []*model.Post) []*model.PostResponse {
+	result := make([]*model.PostResponse, 0, len(posts))
+	for _, p := range posts {
+		result = append(result, s.enrichPost(ctx, p))
 	}
-
-	return posts, total, nil
+	return result
 }

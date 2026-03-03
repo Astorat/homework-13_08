@@ -1,7 +1,6 @@
 package middleware
 
 import (
-	"fmt"
 	"log"
 	"net/http"
 	"runtime/debug"
@@ -19,12 +18,13 @@ func NewLoggingMiddleware(logger *log.Logger) *LoggingMiddleware {
 	}
 }
 
-func (m *LoggingMiddleware) Logger(next http.HandlerFunc) http.HandlerFunc {
-	return func(w http.ResponseWriter, r *http.Request) {
+// Logger is a chi-compatible middleware that logs every request.
+func (m *LoggingMiddleware) Logger(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		start := time.Now()
 		rw := newResponseWriter(w)
 
-		next(rw, r)
+		next.ServeHTTP(rw, r)
 
 		m.logger.Printf("%s %s %s %d %s",
 			r.Method,
@@ -33,11 +33,12 @@ func (m *LoggingMiddleware) Logger(next http.HandlerFunc) http.HandlerFunc {
 			rw.statusCode,
 			time.Since(start),
 		)
-	}
+	})
 }
 
-func (m *LoggingMiddleware) Recovery(next http.HandlerFunc) http.HandlerFunc {
-	return func(w http.ResponseWriter, r *http.Request) {
+// Recovery is a chi-compatible middleware that recovers from panics.
+func (m *LoggingMiddleware) Recovery(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		defer func() {
 			if err := recover(); err != nil {
 				m.logger.Printf("PANIC: %v\n%s", err, debug.Stack())
@@ -45,12 +46,13 @@ func (m *LoggingMiddleware) Recovery(next http.HandlerFunc) http.HandlerFunc {
 			}
 		}()
 
-		next(w, r)
-	}
+		next.ServeHTTP(w, r)
+	})
 }
 
-func (m *LoggingMiddleware) CORS(next http.HandlerFunc) http.HandlerFunc {
-	return func(w http.ResponseWriter, r *http.Request) {
+// CORS is a chi-compatible middleware that sets CORS headers.
+func (m *LoggingMiddleware) CORS(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Access-Control-Allow-Origin", "*")
 		w.Header().Set("Access-Control-Allow-Methods", "GET, POST, PUT, DELETE, OPTIONS")
 		w.Header().Set("Access-Control-Allow-Headers", "Content-Type, Authorization")
@@ -61,31 +63,8 @@ func (m *LoggingMiddleware) CORS(next http.HandlerFunc) http.HandlerFunc {
 			return
 		}
 
-		next(w, r)
-	}
-}
-
-func (m *LoggingMiddleware) RequestID(next http.HandlerFunc) http.HandlerFunc {
-	return func(w http.ResponseWriter, r *http.Request) {
-		requestID := fmt.Sprintf("%d", time.Now().UnixNano())
-		w.Header().Set("X-Request-ID", requestID)
-		next(w, r)
-	}
-}
-
-func (m *LoggingMiddleware) RateLimiter(maxRequests int, window time.Duration) func(http.HandlerFunc) http.HandlerFunc {
-	return func(next http.HandlerFunc) http.HandlerFunc {
-		return func(w http.ResponseWriter, r *http.Request) {
-			next(w, r)
-		}
-	}
-}
-
-func (m *LoggingMiddleware) ContentTypeJSON(next http.HandlerFunc) http.HandlerFunc {
-	return func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "application/json")
-		next(w, r)
-	}
+		next.ServeHTTP(w, r)
+	})
 }
 
 func getClientIP(r *http.Request) string {

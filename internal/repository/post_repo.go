@@ -111,6 +111,18 @@ func (r *PostRepo) GetTotalCount(ctx context.Context) (int, error) {
 	return count, nil
 }
 
+func (r *PostRepo) GetCountByAuthorID(ctx context.Context, authorID int) (int, error) {
+	query := `SELECT COUNT(*) FROM posts WHERE author_id = $1`
+
+	var count int
+	err := r.db.QueryRowContext(ctx, query, authorID).Scan(&count)
+	if err != nil {
+		return 0, fmt.Errorf("failed to get posts count by author: %w", err)
+	}
+
+	return count, nil
+}
+
 func (r *PostRepo) Update(ctx context.Context, post *model.Post) error {
 	query := `
 		UPDATE posts

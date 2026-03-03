@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/json"
 	"fmt"
 	"log"
 	"net/http"
@@ -24,6 +25,10 @@ func main() {
 	}
 
 	cfg := loadConfig()
+
+	if cfg.JWTSecret == defaultJWTSecret {
+		log.Printf("WARNING: using default JWT secret — this is insecure, set JWT_SECRET in .env for production")
+	}
 
 	db, err := database.NewPostgresDB(database.Config{
 		Host:     cfg.DBHost,
@@ -56,84 +61,40 @@ func main() {
 	postHandler := handler.NewPostHandler(postService)
 	commentHandler := handler.NewCommentHandler(commentService)
 
-	authMiddleware := middleware.NewAuthMiddleware(jwtManager)
+	authMW := middleware.NewAuthMiddleware(jwtManager)
 	logger := log.New(os.Stdout, "[BLOG-API] ", log.LstdFlags)
-	loggingMiddleware := middleware.NewLoggingMiddleware(logger)
+	loggingMW := middleware.NewLoggingMiddleware(logger)
 
 	router := chi.NewRouter()
+
+	router.Use(loggingMW.Logger)
+	router.Use(loggingMW.Recovery)
+	router.Use(loggingMW.CORS)
 
 	router.Get("/api/health", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(http.StatusOK)
-		w.Write([]byte(`{"status":"ok","service":"blog-api"}`))
+		json.NewEncoder(w).Encode(map[string]string{
+			"status":  "ok",
+			"service": "blog-api",
+		})
 	})
 
-	router.Post("/api/register", middleware.Chain(
-		authHandler.Register,
-		loggingMiddleware.Recovery,
-		loggingMiddleware.CORS,
-		loggingMiddleware.Logger,
-	))
+	router.Post("/api/register", authHandler.Register)
+	router.Post("/api/login", authHandler.Login)
 
-	router.Post("/api/login", middleware.Chain(
-		authHandler.Login,
-		loggingMiddleware.Recovery,
-		loggingMiddleware.CORS,
-		loggingMiddleware.Logger,
-	))
+	router.Get("/api/posts", postHandler.GetAll)
+	router.Get("/api/posts/{id}", postHandler.GetByID)
+	router.Get("/api/posts/{id}/comments", commentHandler.GetByPost)
 
-	router.Get("/api/posts", middleware.Chain(
-		postHandler.GetAll,
-		loggingMiddleware.Recovery,
-		loggingMiddleware.CORS,
-		loggingMiddleware.Logger,
-	))
+	router.Group(func(r chi.Router) {
+		r.Use(authMW.RequireAuth)
 
-	router.Get("/api/posts/{id}", middleware.Chain(
-		postHandler.GetByID,
-		loggingMiddleware.Recovery,
-		loggingMiddleware.CORS,
-		loggingMiddleware.Logger,
-	))
-
-	router.Get("/api/posts/{id}/comments", middleware.Chain(
-		commentHandler.GetByPost,
-		loggingMiddleware.Recovery,
-		loggingMiddleware.CORS,
-		loggingMiddleware.Logger,
-	))
-
-	router.Post("/api/posts", middleware.Chain(
-		postHandler.Create,
-		authMiddleware.RequireAuth,
-		loggingMiddleware.Recovery,
-		loggingMiddleware.CORS,
-		loggingMiddleware.Logger,
-	))
-
-	router.Put("/api/posts/{id}", middleware.Chain(
-		postHandler.Update,
-		authMiddleware.RequireAuth,
-		loggingMiddleware.Recovery,
-		loggingMiddleware.CORS,
-		loggingMiddleware.Logger,
-	))
-
-	router.Delete("/api/posts/{id}", middleware.Chain(
-		postHandler.Delete,
-		authMiddleware.RequireAuth,
-		loggingMiddleware.Recovery,
-		loggingMiddleware.CORS,
-		loggingMiddleware.Logger,
-	))
-
-	router.Post("/api/posts/{id}/comments", middleware.Chain(
-		commentHandler.Create,
-		authMiddleware.RequireAuth,
-		loggingMiddleware.Recovery,
-		loggingMiddleware.CORS,
-		loggingMiddleware.Logger,
-	))
+		r.Post("/api/posts", postHandler.Create)
+		r.Put("/api/posts/{id}", postHandler.Update)
+		r.Delete("/api/posts/{id}", postHandler.Delete)
+		r.Post("/api/posts/{id}/comments", commentHandler.Create)
+	})
 
 	addr := fmt.Sprintf("%s:%d", cfg.ServerHost, cfg.ServerPort)
 	log.Printf("Starting server on %s", addr)
@@ -142,6 +103,8 @@ func main() {
 		log.Fatalf("Failed to start server: %v", err)
 	}
 }
+
+const defaultJWTSecret = "your-secret-key-change-in-production"
 
 type Config struct {
 	ServerHost string
@@ -156,23 +119,20 @@ type Config struct {
 
 	JWTSecret      string
 	JWTExpiryHours int
-
-	CacheTTLMinutes int
 }
 
 func loadConfig() *Config {
 	return &Config{
-		ServerHost:      getEnv("SERVER_HOST", "localhost"),
-		ServerPort:      getEnvAsInt("SERVER_PORT", 8080),
-		DBHost:          getEnv("DB_HOST", "localhost"),
-		DBPort:          getEnvAsInt("DB_PORT", 5432),
-		DBUser:          getEnv("DB_USER", "bloguser"),
-		DBPassword:      getEnv("DB_PASSWORD", "blogpassword"),
-		DBName:          getEnv("DB_NAME", "blogdb"),
-		DBSSLMode:       getEnv("DB_SSLMODE", "disable"),
-		JWTSecret:       getEnv("JWT_SECRET", "your-secret-key-change-in-production"),
-		JWTExpiryHours:  getEnvAsInt("JWT_EXPIRY_HOURS", 24),
-		CacheTTLMinutes: getEnvAsInt("CACHE_TTL_MINUTES", 5),
+		ServerHost:     getEnv("SERVER_HOST", "localhost"),
+		ServerPort:     getEnvAsInt("SERVER_PORT", 8080),
+		DBHost:         getEnv("DB_HOST", "localhost"),
+		DBPort:         getEnvAsInt("DB_PORT", 5432),
+		DBUser:         getEnv("DB_USER", "bloguser"),
+		DBPassword:     getEnv("DB_PASSWORD", "blogpassword"),
+		DBName:         getEnv("DB_NAME", "blogdb"),
+		DBSSLMode:      getEnv("DB_SSLMODE", "disable"),
+		JWTSecret:      getEnv("JWT_SECRET", defaultJWTSecret),
+		JWTExpiryHours: getEnvAsInt("JWT_EXPIRY_HOURS", 24),
 	}
 }
 

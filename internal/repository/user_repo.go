@@ -6,6 +6,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 )
 
@@ -38,6 +39,9 @@ func (r *UserRepo) Create(ctx context.Context, user *model.User) error {
 		user.CreatedAt, user.UpdatedAt,
 	).Scan(&user.ID)
 	if err != nil {
+		if isUniqueViolation(err) {
+			return ErrUserExists
+		}
 		return fmt.Errorf("failed to create user: %w", err)
 	}
 
@@ -134,48 +138,9 @@ func (r *UserRepo) ExistsByUsername(ctx context.Context, username string) (bool,
 	return exists, nil
 }
 
-func (r *UserRepo) Update(ctx context.Context, user *model.User) error {
-	query := `
-		UPDATE users
-		SET username = $1, email = $2, updated_at = $3
-		WHERE id = $4
-	`
-
-	user.UpdatedAt = time.Now()
-
-	result, err := r.db.ExecContext(ctx, query,
-		user.Username, user.Email, user.UpdatedAt, user.ID,
-	)
-	if err != nil {
-		return fmt.Errorf("failed to update user: %w", err)
-	}
-
-	rowsAffected, err := result.RowsAffected()
-	if err != nil {
-		return fmt.Errorf("failed to get rows affected: %w", err)
-	}
-	if rowsAffected == 0 {
-		return ErrUserNotFound
-	}
-
-	return nil
-}
-
-func (r *UserRepo) Delete(ctx context.Context, id int) error {
-	query := `DELETE FROM users WHERE id = $1`
-
-	result, err := r.db.ExecContext(ctx, query, id)
-	if err != nil {
-		return fmt.Errorf("failed to delete user: %w", err)
-	}
-
-	rowsAffected, err := result.RowsAffected()
-	if err != nil {
-		return fmt.Errorf("failed to get rows affected: %w", err)
-	}
-	if rowsAffected == 0 {
-		return ErrUserNotFound
-	}
-
-	return nil
+// isUniqueViolation checks whether the error is a PostgreSQL unique_violation (23505).
+// We check by string matching to avoid importing the pq package in the repository layer.
+func isUniqueViolation(err error) bool {
+	return strings.Contains(err.Error(), "duplicate key") ||
+		strings.Contains(err.Error(), "23505")
 }

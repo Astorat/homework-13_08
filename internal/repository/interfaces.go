@@ -19,6 +19,7 @@ type PostRepository interface {
 	GetByID(ctx context.Context, id int) (*model.Post, error)
 	GetAll(ctx context.Context, limit, offset int) ([]*model.Post, error)
 	GetTotalCount(ctx context.Context) (int, error)
+	GetCountByAuthorID(ctx context.Context, authorID int) (int, error)
 	Update(ctx context.Context, post *model.Post) error
 	Delete(ctx context.Context, id int) error
 	Exists(ctx context.Context, id int) (bool, error)
@@ -30,6 +31,4 @@ type CommentRepository interface {
 	GetByID(ctx context.Context, id int) (*model.Comment, error)
 	GetByPostID(ctx context.Context, postID int, limit, offset int) ([]*model.Comment, error)
 	GetCountByPostID(ctx context.Context, postID int) (int, error)
-	Update(ctx context.Context, comment *model.Comment) error
-	Delete(ctx context.Context, id int) error
 }

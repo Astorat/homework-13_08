@@ -7,6 +7,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"log"
 	"net/http"
 )
 
@@ -29,11 +30,7 @@ func (h *AuthHandler) Register(w http.ResponseWriter, r *http.Request) {
 
 	tokenResp, err := h.userService.Register(r.Context(), &req)
 	if err != nil {
-		if errors.Is(err, service.ErrUserAlreadyExists) {
-			writeError(w, "User already exists", http.StatusConflict)
-			return
-		}
-		writeError(w, err.Error(), http.StatusBadRequest)
+		handleServiceError(w, err, "Failed to register user")
 		return
 	}
 
@@ -49,31 +46,37 @@ func (h *AuthHandler) Login(w http.ResponseWriter, r *http.Request) {
 
 	tokenResp, err := h.userService.Login(r.Context(), &req)
 	if err != nil {
-		if errors.Is(err, service.ErrInvalidCredentials) {
-			writeError(w, "Invalid email or password", http.StatusUnauthorized)
-			return
-		}
-		writeError(w, err.Error(), http.StatusBadRequest)
+		handleServiceError(w, err, "Failed to login")
 		return
 	}
 
 	writeJSON(w, http.StatusOK, tokenResp)
 }
 
-func (h *AuthHandler) GetProfile(w http.ResponseWriter, r *http.Request) {
-	userID, ok := getUserIDFromContext(r.Context())
-	if !ok {
-		writeError(w, "Unauthorized", http.StatusUnauthorized)
+// handleServiceError maps service-layer errors to proper HTTP status codes.
+// Validation errors -> 400, domain sentinel errors -> their specific codes,
+// anything else -> 500 with a neutral message (details logged, not leaked).
+func handleServiceError(w http.ResponseWriter, err error, fallbackMsg string) {
+	var valErr *service.ValidationError
+	if errors.As(err, &valErr) {
+		writeError(w, valErr.Message, http.StatusBadRequest)
 		return
 	}
 
-	user, err := h.userService.GetByID(r.Context(), userID)
-	if err != nil {
-		writeError(w, "User not found", http.StatusNotFound)
-		return
+	switch {
+	case errors.Is(err, service.ErrUserAlreadyExists):
+		writeError(w, "User already exists", http.StatusConflict)
+	case errors.Is(err, service.ErrInvalidCredentials):
+		writeError(w, "Invalid email or password", http.StatusUnauthorized)
+	case errors.Is(err, service.ErrPostNotFound), errors.Is(err, service.ErrPostNotExists),
+		errors.Is(err, service.ErrCommentNotFound), errors.Is(err, service.ErrUserNotFound):
+		writeError(w, "Resource not found", http.StatusNotFound)
+	case errors.Is(err, service.ErrForbidden):
+		writeError(w, "You do not have permission to perform this action", http.StatusForbidden)
+	default:
+		log.Printf("internal error: %v", err)
+		writeError(w, fallbackMsg, http.StatusInternalServerError)
 	}
-
-	writeJSON(w, http.StatusOK, user.ToResponse())
 }
 
 func writeError(w http.ResponseWriter, message string, statusCode int) {

@@ -64,10 +64,6 @@ type CommentCreateRequest struct {
 	PostID  int    `json:"post_id"`
 }
 
-type CommentUpdateRequest struct {
-	Content string `json:"content"`
-}
-
 // --- Response structs ---
 
 type UserResponse struct {
@@ -102,23 +98,22 @@ type CommentResponse struct {
 }
 
 type ErrorResponse struct {
-	Error   string `json:"error"`
-	Message string `json:"message,omitempty"`
+	Error string `json:"error"`
 }
 
 type PaginatedPostsResponse struct {
-	Posts  []*Post `json:"posts"`
-	Total  int     `json:"total"`
-	Limit  int     `json:"limit"`
-	Offset int     `json:"offset"`
+	Posts  []*PostResponse `json:"posts"`
+	Total  int             `json:"total"`
+	Limit  int             `json:"limit"`
+	Offset int             `json:"offset"`
 }
 
 type PaginatedCommentsResponse struct {
-	Comments []*Comment `json:"comments"`
-	Total    int        `json:"total"`
-	Limit    int        `json:"limit"`
-	Offset   int        `json:"offset"`
-	PostID   int        `json:"post_id"`
+	Comments []*CommentResponse `json:"comments"`
+	Total    int                `json:"total"`
+	Limit    int                `json:"limit"`
+	Offset   int                `json:"offset"`
+	PostID   int                `json:"post_id"`
 }
 
 // --- Model methods ---
@@ -129,6 +124,28 @@ func (u *User) ToResponse() UserResponse {
 		Username:  u.Username,
 		Email:     u.Email,
 		CreatedAt: u.CreatedAt,
+	}
+}
+
+func (p *Post) ToResponse(author UserResponse) *PostResponse {
+	return &PostResponse{
+		ID:        p.ID,
+		Title:     p.Title,
+		Content:   p.Content,
+		Author:    author,
+		CreatedAt: p.CreatedAt,
+		UpdatedAt: p.UpdatedAt,
+	}
+}
+
+func (c *Comment) ToResponse(author UserResponse) *CommentResponse {
+	return &CommentResponse{
+		ID:        c.ID,
+		Content:   c.Content,
+		PostID:    c.PostID,
+		Author:    author,
+		CreatedAt: c.CreatedAt,
+		UpdatedAt: c.UpdatedAt,
 	}
 }
 
@@ -226,18 +243,6 @@ func (req *PostUpdateRequest) Validate() error {
 }
 
 func (req *CommentCreateRequest) Validate() error {
-	req.Content = strings.TrimSpace(req.Content)
-
-	if req.Content == "" {
-		return errors.New("content is required")
-	}
-	if len(req.Content) > 1000 {
-		return errors.New("content must be at most 1000 characters")
-	}
-	return nil
-}
-
-func (req *CommentUpdateRequest) Validate() error {
 	req.Content = strings.TrimSpace(req.Content)
 
 	if req.Content == "" {

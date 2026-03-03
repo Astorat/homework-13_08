@@ -4,12 +4,7 @@ import (
 	"blog-api/internal/model"
 	"blog-api/internal/repository"
 	"context"
-	"errors"
-)
-
-var (
-	ErrCommentNotFound = errors.New("comment not found")
-	ErrPostNotExists   = errors.New("post does not exist")
+	"log"
 )
 
 type CommentService struct {
@@ -30,9 +25,9 @@ func NewCommentService(
 	}
 }
 
-func (s *CommentService) Create(ctx context.Context, userID int, req *model.CommentCreateRequest) (*model.Comment, error) {
+func (s *CommentService) Create(ctx context.Context, userID int, req *model.CommentCreateRequest) (*model.CommentResponse, error) {
 	if err := req.Validate(); err != nil {
-		return nil, err
+		return nil, NewValidationError(err.Error())
 	}
 
 	exists, err := s.postRepo.Exists(ctx, req.PostID)
@@ -53,21 +48,10 @@ func (s *CommentService) Create(ctx context.Context, userID int, req *model.Comm
 		return nil, err
 	}
 
-	return comment, nil
+	return s.enrichComment(ctx, comment), nil
 }
 
-func (s *CommentService) GetByID(ctx context.Context, id int) (*model.Comment, error) {
-	comment, err := s.commentRepo.GetByID(ctx, id)
-	if err != nil {
-		if errors.Is(err, repository.ErrCommentNotFound) {
-			return nil, ErrCommentNotFound
-		}
-		return nil, err
-	}
-	return comment, nil
-}
-
-func (s *CommentService) GetByPost(ctx context.Context, postID int, limit, offset int) ([]*model.Comment, int, error) {
+func (s *CommentService) GetByPost(ctx context.Context, postID int, limit, offset int) ([]*model.CommentResponse, int, error) {
 	if limit <= 0 {
 		limit = 20
 	}
@@ -96,61 +80,24 @@ func (s *CommentService) GetByPost(ctx context.Context, postID int, limit, offse
 		return nil, 0, err
 	}
 
-	return comments, total, nil
+	return s.enrichComments(ctx, comments), total, nil
 }
 
-func (s *CommentService) Update(ctx context.Context, id int, userID int, req *model.CommentUpdateRequest) (*model.Comment, error) {
-	if err := req.Validate(); err != nil {
-		return nil, err
-	}
-
-	comment, err := s.commentRepo.GetByID(ctx, id)
+func (s *CommentService) enrichComment(ctx context.Context, comment *model.Comment) *model.CommentResponse {
+	author, err := s.userRepo.GetByID(ctx, comment.AuthorID)
+	var authorResp model.UserResponse
 	if err != nil {
-		if errors.Is(err, repository.ErrCommentNotFound) {
-			return nil, ErrCommentNotFound
-		}
-		return nil, err
+		log.Printf("failed to load author %d for comment %d: %v", comment.AuthorID, comment.ID, err)
+	} else {
+		authorResp = author.ToResponse()
 	}
-
-	if !comment.CanBeEditedBy(userID) {
-		return nil, ErrForbidden
-	}
-
-	comment.Content = req.Content
-
-	if err := s.commentRepo.Update(ctx, comment); err != nil {
-		return nil, err
-	}
-
-	return comment, nil
+	return comment.ToResponse(authorResp)
 }
 
-func (s *CommentService) Delete(ctx context.Context, id int, userID int) error {
-	comment, err := s.commentRepo.GetByID(ctx, id)
-	if err != nil {
-		if errors.Is(err, repository.ErrCommentNotFound) {
-			return ErrCommentNotFound
-		}
-		return err
+func (s *CommentService) enrichComments(ctx context.Context, comments []*model.Comment) []*model.CommentResponse {
+	result := make([]*model.CommentResponse, 0, len(comments))
+	for _, c := range comments {
+		result = append(result, s.enrichComment(ctx, c))
 	}
-
-	if !comment.CanBeDeletedBy(userID) {
-		return ErrForbidden
-	}
-
-	return s.commentRepo.Delete(ctx, id)
-}
-
-func (s *CommentService) GetByAuthor(ctx context.Context, authorID int, limit, offset int) ([]*model.Comment, int, error) {
-	if limit <= 0 {
-		limit = 20
-	}
-	if limit > 100 {
-		limit = 100
-	}
-	if offset < 0 {
-		offset = 0
-	}
-
-	return nil, 0, errors.New("not implemented")
+	return result
 }
